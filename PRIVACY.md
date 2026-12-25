@@ -16,7 +16,7 @@ described below, and only if you connect Spotify.
 Tokens never go into `config.json`, the cover cache, command-line arguments or logs.
 
 Spotify access asked for at login, read-only: `user-library-read` (saved albums), `user-top-read` (top artists),
-`playlist-read-private` and `playlist-read-collaborative` (your playlists).
+`playlist-read-private` and `playlist-read-collaborative` (private playlists you own or are invited to).
 
 ## Network
 

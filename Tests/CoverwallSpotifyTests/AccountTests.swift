@@ -135,8 +135,10 @@ private func visit(_ redirect: String, _ query: String) async {
     try account.setClientID(clientID)
     try Tokens(accessToken: "A", refreshToken: "R", expiresAt: t0.addingTimeInterval(600), scope: "").save(in: store)
 
-    #expect(try await account.status().problem == SpotifyError.forbidden.description)
-    #expect(SpotifyError.forbidden.description.contains("Premium") && SpotifyError.forbidden.description.contains("User Management"))
+    let problem = try await account.status().problem
+    #expect(problem == SpotifyError.forbidden("Forbidden").description)
+    #expect(problem?.contains(#"("Forbidden")"#) == true)  // Spotify's own words reach the user
+    #expect(SpotifyError.forbidden(nil).description.contains("Premium") && SpotifyError.forbidden(nil).description.contains("User Management"))
 }
 
 @Test func anotherClientIDDropsTheOldAppsTokens() throws {

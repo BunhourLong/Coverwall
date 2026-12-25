@@ -57,7 +57,7 @@ permissions and copies what the saver needs into the saver's own container:
 - **Multi-display aware** — each screen gets its own shuffle and is decoded at its own resolution.
 - **Cold when idle** — no timers or decoded images unless the saver is actually on screen.
 - **Calm by default** — a missing or empty profile shows a dark screen with a one-line hint, never a crash.
-- **Offline.** No network, no telemetry.
+- **Offline.** No telemetry, and the saver never uses the network. The CLI does only if you connect Spotify.
 
 ## Requirements
 
@@ -121,8 +121,8 @@ becomes the active one.
 | `coverwall settings` | Open the screen saver settings |
 | `coverwall reload` | Restart `legacyScreenSaver` so macOS loads the newest bundle |
 | `coverwall doctor` | Check install, data dir, config, caches and stray processes |
-| `coverwall add <name> spotify:saved-albums \| spotify:top-artists \| spotify:artist "<name>" \| spotify:playlist <link>` | A profile from your Spotify library (after `coverwall spotify setup` + `login`); `sync` refreshes it |
-| `coverwall spotify setup` / `login` / `logout [--all]` / `status [--json]` | Connect your own Spotify app (the app owner needs Premium). See [PRIVACY.md](PRIVACY.md) |
+| `coverwall add <name> spotify:saved-albums \| spotify:top-artists \| spotify:artist "<name>" \| spotify:playlist <link>` | A profile from your Spotify library (after `coverwall spotify setup` + `login`); `sync` refreshes it. Playlists: any public one made by a person, yours or not, and private ones you own or are invited to. Spotify's own (editorial, mixes, radios) can't be read by apps |
+| `coverwall spotify setup` / `login` / `logout [--all]` / `status [--json]` | Connect your own Spotify app (the app owner needs Premium; up to 5 other accounts can use the app). See [PRIVACY.md](PRIVACY.md) |
 | `coverwall spotify schedule on\|off` | Refresh Spotify profiles daily (05:00, after wake, and at login) so their covers never expire; log in `~/Library/Application Support/coverwall/sync.log` |
 | `coverwall spotify sync` | Refresh every Spotify profile now (what the schedule runs) |
 
@@ -195,8 +195,7 @@ Tests/CoverwallKitTests/
 
 ## Not in scope (v1)
 
-- Last.fm or Apple Music integration — use MusaicFM for that. (An optional, CLI-side Spotify
-  source may come later; the saver stays offline either way.)
+- Last.fm or Apple Music integration — use MusaicFM for that.
 - A GUI preferences app. The terminal is the interface.
 - Selecting Coverwall as the active screen saver automatically. `coverwall settings` opens the pane instead.
 

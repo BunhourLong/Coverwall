@@ -88,9 +88,9 @@ struct Spotify: AsyncParsableCommand {
         func run() throws {
             // The Premium/allowlist limits come first: no point creating an app that can't work (PLAN.md §4.7).
             print("""
-                Before you start: Spotify only runs apps in Development Mode if the app's owner has Spotify Premium.
-                With coverwall you create your own app, so the owner is you. Up to 5 Spotify accounts can use it,
-                each added under User Management in the dashboard.
+                Before you start: Spotify only runs personal apps while the app's owner has Spotify Premium.
+                With coverwall you create your own app, so the owner is you. You can always use it; up to 5 other
+                Spotify accounts can too, once you add them under User Management in the dashboard.
 
                 1. Open https://developer.spotify.com/dashboard and log in.
                 2. Create app: any name and description. Redirect URI: http://127.0.0.1:\(LoopbackListener.defaultPort)/callback (exactly).
