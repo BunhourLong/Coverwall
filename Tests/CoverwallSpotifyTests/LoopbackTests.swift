@@ -19,7 +19,7 @@ private func get(_ url: URL) async throws -> Int {
 }
 
 @Test func listenerOnLoopbackIgnoresOtherPathsAndStopsAfterTheCallback() async throws {
-    let listener = try LoopbackListener()
+    let listener = try LoopbackListener(port: 0)  // any free port: tests run in parallel
     let redirect = try await listener.redirect()
     #expect(redirect.scheme == "http" && redirect.host == "127.0.0.1" && redirect.path == "/callback" && (redirect.port ?? 0) > 0)
 
@@ -32,7 +32,16 @@ private func get(_ url: URL) async throws -> Int {
 }
 
 @Test func noCallbackInTimeIsATimeoutWithTheRedirectHint() async throws {
-    let listener = try LoopbackListener()
+    let listener = try LoopbackListener(port: 0)  // any free port: tests run in parallel
     _ = try await listener.redirect()
     await #expect(throws: SpotifyError.loginTimedOut) { try await listener.callback(timeout: .milliseconds(100)) }
+}
+
+@Test func redirectUsesTheFixedPortTheDashboardHasAndABusyPortSaysSo() async throws {
+    // The dashboard rejects a loopback redirect without a port, so the port is fixed and registered with it.
+    #expect(LoopbackListener.defaultPort == 43017)
+    let first = try LoopbackListener(port: 0)
+    let port = try #require(try await first.redirect().port)
+    await #expect(throws: SpotifyError.portInUse(UInt16(port))) { try await LoopbackListener(port: UInt16(port)).redirect() }
+    _ = first
 }

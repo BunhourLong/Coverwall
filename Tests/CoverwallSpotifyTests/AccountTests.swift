@@ -27,7 +27,7 @@ private func query(_ url: URL) -> [String: String] {
 
     // The "browser": approve at once by calling the redirect with the code and the state from the authorize URL.
     nonisolated(unsafe) var authorize: [String: String] = [:]
-    let tokens = try await account.login(timeout: .seconds(5)) { url in
+    let tokens = try await account.login(timeout: .seconds(5), port: 0) { url in
         authorize = query(url)
         let q = authorize
         Task { _ = try? await URLSession(configuration: .ephemeral).data(from: URL(string: "\(q["redirect_uri"]!)?code=C&state=\(q["state"]!)")!) }

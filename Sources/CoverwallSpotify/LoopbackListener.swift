@@ -1,22 +1,26 @@
 import Foundation
 import Network
 
-/// The login's redirect target: TCP on 127.0.0.1 only, port picked by the OS (Spotify allows any port for a
-/// loopback IP registered without one, SPIKE_NOTES Phase 7.0). Answers one `GET /callback`, then closes.
+/// The login's redirect target: TCP on 127.0.0.1 only, on the fixed port the user registered (the dashboard rejects a
+/// loopback redirect without a port as "not secure", despite the docs — SPIKE_NOTES 0.2.1). One `GET /callback`, then closed.
 public final class LoopbackListener: @unchecked Sendable {
+    public static let defaultPort: UInt16 = 43017
+
     // All mutable state lives on `queue`, where Network.framework calls the handlers.
     private let queue = DispatchQueue(label: "com.bunhourlong.Coverwall.loopback")
     private let listener: NWListener
     private let ready = OneShot<URL>(), received = OneShot<String>()
 
-    public init() throws {
+    /// `port` 0: any free port (tests).
+    public init(port: UInt16 = LoopbackListener.defaultPort) throws {
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port) ?? .any)
         listener = try NWListener(using: parameters)
         listener.stateUpdateHandler = { [ready, listener] state in
             switch state {
             case .ready: if let port = listener.port { ready.fulfil(.success(URL(string: "http://127.0.0.1:\(port.rawValue)/callback")!)) }
-            case .failed(let error), .waiting(let error): ready.fulfil(.failure(error))
+            case .failed(let error), .waiting(let error):
+                ready.fulfil(.failure(error == .posix(.EADDRINUSE) ? SpotifyError.portInUse(port) : error))
             case .cancelled: ready.fulfil(.failure(CancellationError()))
             default: break
             }

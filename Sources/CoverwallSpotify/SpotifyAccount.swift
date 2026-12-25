@@ -29,9 +29,9 @@ public struct SpotifyAccount: Sendable {
     }
 
     /// Opens the consent page (via `open`), waits for the loopback callback, exchanges the code, stores the tokens.
-    public func login(timeout: Duration = .seconds(120), open: (URL) -> Void) async throws -> Tokens {
+    public func login(timeout: Duration = .seconds(120), port: UInt16 = LoopbackListener.defaultPort, open: (URL) -> Void) async throws -> Tokens {
         guard let clientID = try clientID() else { throw SpotifyError.noClientID }
-        let listener = try LoopbackListener(), pkce = PKCE()
+        let listener = try LoopbackListener(port: port), pkce = PKCE()
         let redirect = try await listener.redirect()
         open(Authorization.url(clientID: clientID, redirect: redirect, pkce: pkce, scopes: Self.scopes))
         let code = try Authorization.code(fromCallback: try await listener.callback(timeout: timeout), state: pkce.state)

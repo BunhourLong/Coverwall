@@ -78,7 +78,7 @@ private func coverwall(_ arguments: String..., data: URL) throws -> (status: Int
     #expect(setup.status == 0, "\(setup.err)")
     let warning = try #require(setup.out.range(of: "Premium")), dashboard = try #require(setup.out.range(of: "developer.spotify.com/dashboard"))
     #expect(warning.lowerBound < dashboard.lowerBound)  // the Premium warning comes before any dashboard step
-    #expect(setup.out.contains("http://127.0.0.1/callback"))
+    #expect(setup.out.contains("http://127.0.0.1:43017/callback"))
 
     let status = try coverwall("spotify", "status", "--json", data: data)
     #expect(status.status == 0 && status.out.contains("\"clientID\" : true") && status.out.contains("\"loggedIn\" : false"))

@@ -93,7 +93,7 @@ struct Spotify: AsyncParsableCommand {
                 each added under User Management in the dashboard.
 
                 1. Open https://developer.spotify.com/dashboard and log in.
-                2. Create app: any name and description. Redirect URI: http://127.0.0.1/callback (exactly, no port).
+                2. Create app: any name and description. Redirect URI: http://127.0.0.1:\(LoopbackListener.defaultPort)/callback (exactly).
                    Under "Which API/SDKs are you planning to use?" tick Web API. Save.
                 3. Open the app's Settings and copy the Client ID.
 
