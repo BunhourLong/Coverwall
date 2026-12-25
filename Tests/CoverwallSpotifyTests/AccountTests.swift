@@ -10,6 +10,17 @@ private func query(_ url: URL) -> [String: String] {
     Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
 }
 
+/// The fields of a token request's body.
+private func form(_ request: URLRequest?) throws -> [String: String] {
+    let body = String(decoding: try #require(request?.httpBody), as: UTF8.self)
+    return query(try #require(URL(string: "?" + body)))
+}
+
+/// One "browser" request to the redirect; a refused or closed connection shows up in what `login` does.
+private func visit(_ redirect: String, _ query: String) async {
+    _ = try? await URLSession(configuration: .ephemeral).data(from: URL(string: "\(redirect)?\(query)")!)
+}
+
 @Test func setupAcceptsOnlyAClientIDShapedValue() throws {
     let account = SpotifyAccount(store: MemoryStore(), http: StubHTTP { _ in (500, "") }, now: { t0 })
     for bad in ["", "abc", "0123456789abcdef0123456789abcdeg", clientID + "0", "https://open.spotify.com",
@@ -22,25 +33,67 @@ private func query(_ url: URL) -> [String: String] {
 
 @Test func loginRunsThePKCEFlowOverTheLoopbackRedirectAndStoresTheTokens() async throws {
     let store = MemoryStore(), http = StubHTTP { _ in (200, tokenReply) }
-    let account = SpotifyAccount(store: store, http: http, now: { t0 })
+    // Below the ports macOS hands out, and another one in each test process: nothing else takes it.
+    let port = UInt16(43_100 + getpid() % 5_000)
+    let account = SpotifyAccount(store: store, http: http, port: port, now: { t0 })
     try account.setClientID(clientID)
 
     // The "browser": approve at once by calling the redirect with the code and the state from the authorize URL.
     nonisolated(unsafe) var authorize: [String: String] = [:]
-    let tokens = try await account.login(timeout: .seconds(5), port: 0) { url in
+    let tokens = try await account.login(timeout: .seconds(5)) { url in
         authorize = query(url)
         let q = authorize
-        Task { _ = try? await URLSession(configuration: .ephemeral).data(from: URL(string: "\(q["redirect_uri"]!)?code=C&state=\(q["state"]!)")!) }
+        Task { await visit(q["redirect_uri"]!, "code=C&state=\(q["state"]!)") }
     }
 
     #expect(tokens == Tokens(accessToken: "A", refreshToken: "R", expiresAt: t0.addingTimeInterval(3600), scope: "user-library-read user-top-read"))
     #expect(try Tokens.load(from: store) == tokens)
-    #expect(authorize["redirect_uri"]?.hasPrefix("http://127.0.0.1:") == true)
+    #expect(authorize["redirect_uri"] == "http://127.0.0.1:\(port)/callback")
     #expect(authorize["scope"] == SpotifyAccount.scopes.joined(separator: " "))
-    let body = String(decoding: try #require(http.requests.first?.httpBody), as: UTF8.self)
-    let form = Dictionary(uniqueKeysWithValues: (URLComponents(string: "?" + body)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
-    #expect(form["code"] == "C" && form["redirect_uri"] == authorize["redirect_uri"])
-    #expect(PKCE.challenge(for: form["code_verifier"] ?? "") == authorize["code_challenge"])
+    let sent = try form(http.requests.first)
+    #expect(sent["code"] == "C" && sent["redirect_uri"] == authorize["redirect_uri"])
+    #expect(PKCE.challenge(for: sent["code_verifier"] ?? "") == authorize["code_challenge"])
+}
+
+@Test func anOldTabReloadingDuringALoginIsIgnoredAndTheRealApprovalStillCounts() async throws {
+    let store = MemoryStore(), http = StubHTTP { _ in (200, tokenReply) }
+    let account = SpotifyAccount(store: store, http: http, port: 0, now: { t0 })
+    try account.setClientID(clientID)
+
+    // The "browser": a restored tab from an earlier login reloads first, then the user approves.
+    let tokens = try await account.login(timeout: .seconds(5)) { url in
+        let q = query(url)
+        Task {
+            await visit(q["redirect_uri"]!, "code=OLD&state=OLD")
+            await visit(q["redirect_uri"]!, "code=C&state=\(q["state"]!)")
+        }
+    }
+
+    #expect(try Tokens.load(from: store) == tokens)
+    #expect(try form(http.requests.first)["code"] == "C")
+}
+
+@Test func aBusyPortDoesNotStopTheLoginWhichListensOnAnotherOne() async throws {
+    let holder = try LoopbackListener(state: "s", port: 0)  // any free port, then held: stands in for a busy 43017
+    let busy = try #require(try await holder.redirect().port)
+    let http = StubHTTP { _ in (200, tokenReply) }
+    let account = SpotifyAccount(store: MemoryStore(), http: http, port: UInt16(busy), now: { t0 })
+    try account.setClientID(clientID)
+
+    nonisolated(unsafe) var redirect = ""
+    _ = try await account.login(timeout: .seconds(5)) { url in
+        let q = query(url)
+        redirect = q["redirect_uri"]!
+        Task { await visit(q["redirect_uri"]!, "code=C&state=\(q["state"]!)") }
+    }
+
+    #expect(URL(string: redirect)?.port != busy)
+    #expect(try form(http.requests.first)["redirect_uri"] == redirect)
+    withExtendedLifetime(holder) {}  // the port stays busy until here
+}
+
+@Test func loginUsesThePortSetupTellsTheUserToRegister() {
+    #expect(SpotifyAccount(store: MemoryStore()).port == 43017)
 }
 
 @Test func loginAsksForTheClientIDFirstAndLogoutForgetsWhatItShould() async throws {

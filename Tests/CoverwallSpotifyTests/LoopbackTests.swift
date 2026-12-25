@@ -3,14 +3,25 @@ import Testing
 import CoverwallSpotify
 
 @Test func onlyAGetOfTheCallbackPathIsTheCallback() {
-    let callback = LoopbackListener.answer("GET /callback?code=c&state=s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    let callback = LoopbackListener.answer("GET /callback?code=c&state=s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", state: "s")
     #expect(callback.target == "/callback?code=c&state=s" && callback.reply.hasPrefix("HTTP/1.1 200 OK\r\n"))
     #expect(callback.reply.contains("close this tab"))
 
     for request in ["GET /favicon.ico HTTP/1.1\r\n\r\n", "POST /callback?code=c HTTP/1.1\r\n\r\n", "GET /callbackx HTTP/1.1\r\n\r\n", ""] {
-        let other = LoopbackListener.answer(request)
+        let other = LoopbackListener.answer(request, state: "s")
         #expect(other.target == nil && other.reply.hasPrefix("HTTP/1.1 404 Not Found\r\n"), "\(request)")
     }
+}
+
+@Test func onlyThisLoginsStateMakesACallback() {
+    for target in ["/callback?code=OLD&state=OLD", "/callback?code=OLD"] {
+        let stale = LoopbackListener.answer("GET \(target) HTTP/1.1\r\n\r\n", state: "s")
+        #expect(stale.target == nil && stale.reply.hasPrefix("HTTP/1.1 400 Bad Request\r\n"), "\(target)")
+        #expect(stale.reply.contains("This tab is from an earlier Coverwall login. Close it and use the newest Spotify tab."),
+                "\(target)")
+    }
+    let declined = LoopbackListener.answer("GET /callback?error=access_denied&state=s HTTP/1.1\r\n\r\n", state: "s")
+    #expect(declined.target == "/callback?error=access_denied&state=s" && declined.reply.hasPrefix("HTTP/1.1 200 OK\r\n"))
 }
 
 private func get(_ url: URL) async throws -> Int {
@@ -19,7 +30,7 @@ private func get(_ url: URL) async throws -> Int {
 }
 
 @Test func listenerOnLoopbackIgnoresOtherPathsAndStopsAfterTheCallback() async throws {
-    let listener = try LoopbackListener(port: 0)  // any free port: tests run in parallel
+    let listener = try LoopbackListener(state: "s", port: 0)  // any free port: tests run in parallel
     let redirect = try await listener.redirect()
     #expect(redirect.scheme == "http" && redirect.host == "127.0.0.1" && redirect.path == "/callback" && (redirect.port ?? 0) > 0)
 
@@ -32,16 +43,7 @@ private func get(_ url: URL) async throws -> Int {
 }
 
 @Test func noCallbackInTimeIsATimeoutWithTheRedirectHint() async throws {
-    let listener = try LoopbackListener(port: 0)  // any free port: tests run in parallel
+    let listener = try LoopbackListener(state: "s", port: 0)  // any free port: tests run in parallel
     _ = try await listener.redirect()
     await #expect(throws: SpotifyError.loginTimedOut) { try await listener.callback(timeout: .milliseconds(100)) }
-}
-
-@Test func redirectUsesTheFixedPortTheDashboardHasAndABusyPortSaysSo() async throws {
-    // The dashboard rejects a loopback redirect without a port, so the port is fixed and registered with it.
-    #expect(LoopbackListener.defaultPort == 43017)
-    let first = try LoopbackListener(port: 0)
-    let port = try #require(try await first.redirect().port)
-    await #expect(throws: SpotifyError.portInUse(UInt16(port))) { try await LoopbackListener(port: UInt16(port)).redirect() }
-    _ = first
 }

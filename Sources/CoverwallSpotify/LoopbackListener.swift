@@ -1,8 +1,8 @@
 import Foundation
 import Network
 
-/// The login's redirect target: TCP on 127.0.0.1 only, on the fixed port the user registered (the dashboard rejects a
-/// loopback redirect without a port as "not secure", despite the docs — SPIKE_NOTES 0.2.1). One `GET /callback`, then closed.
+/// The login's redirect target: TCP on 127.0.0.1 only, registered by the user with the fixed port (the dashboard rejects a
+/// loopback redirect without one). One `GET /callback` with this login's `state`, then closed; other states are ignored.
 public final class LoopbackListener: @unchecked Sendable {
     public static let defaultPort: UInt16 = 43017
 
@@ -11,16 +11,15 @@ public final class LoopbackListener: @unchecked Sendable {
     private let listener: NWListener
     private let ready = OneShot<URL>(), received = OneShot<String>()
 
-    /// `port` 0: any free port (tests).
-    public init(port: UInt16 = LoopbackListener.defaultPort) throws {
+    /// `port` 0: any free port (the usual one is busy, or tests).
+    public init(state: String, port: UInt16) throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port) ?? .any)
         listener = try NWListener(using: parameters)
         listener.stateUpdateHandler = { [ready, listener] state in
             switch state {
             case .ready: if let port = listener.port { ready.fulfil(.success(URL(string: "http://127.0.0.1:\(port.rawValue)/callback")!)) }
-            case .failed(let error), .waiting(let error):
-                ready.fulfil(.failure(error == .posix(.EADDRINUSE) ? SpotifyError.portInUse(port) : error))
+            case .failed(let error), .waiting(let error): ready.fulfil(.failure(error))
             case .cancelled: ready.fulfil(.failure(CancellationError()))
             default: break
             }
@@ -29,7 +28,7 @@ public final class LoopbackListener: @unchecked Sendable {
             connection.start(queue: queue)
             // shortcut: one read of up to 16 KB; browsers send the request line in the first packet.
             connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { data, _, _, _ in
-                let (target, reply) = Self.answer(String(decoding: data ?? Data(), as: UTF8.self))
+                let (target, reply) = Self.answer(String(decoding: data ?? Data(), as: UTF8.self), state: state)
                 connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
                 if let target { received.fulfil(.success(target)) }
             }
@@ -50,13 +49,19 @@ public final class LoopbackListener: @unchecked Sendable {
         return try await received.value(on: queue)
     }
 
-    /// What to send back for a raw HTTP request, and the request target if it is the callback.
-    public static func answer(_ request: String) -> (target: String?, reply: String) {
+    /// What to send back for a raw HTTP request, and the request target if it is this login's callback.
+    public static func answer(_ request: String, state: String) -> (target: String?, reply: String) {
         let parts = request.prefix { $0 != "\r" && $0 != "\n" }.split(separator: " ")
         guard parts.count >= 2, parts[0] == "GET", parts[1].split(separator: "?", maxSplits: 1).first == "/callback" else {
             return (nil, response("404 Not Found", "Not found."))
         }
-        return (String(parts[1]), response("200 OK", "Coverwall got Spotify's answer. You can close this tab and return to Terminal."))
+        let target = String(parts[1])
+        // An old tab reloading, or any web page calling the known port, must not end this login.
+        guard Authorization.query(of: target)["state"] == state else {
+            return (nil, response("400 Bad Request",
+                                  "This tab is from an earlier Coverwall login. Close it and use the newest Spotify tab."))
+        }
+        return (target, response("200 OK", "Coverwall got Spotify's answer. You can close this tab and return to Terminal."))
     }
 
     private static func response(_ status: String, _ text: String) -> String {

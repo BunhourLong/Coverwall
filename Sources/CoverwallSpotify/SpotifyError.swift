@@ -4,7 +4,6 @@ public enum SpotifyError: Error, Equatable, CustomStringConvertible {
     case accessDenied
     case authorizationFailed(String)
     case loginTimedOut
-    case portInUse(UInt16)
     case invalidClientID
     case noClientID
     case forbidden
@@ -30,8 +29,7 @@ public enum SpotifyError: Error, Equatable, CustomStringConvertible {
         case .stateMismatch: "the browser's reply didn't match this login (stale tab?) — run `coverwall spotify login` again"
         case .accessDenied: "you declined access in the browser — run `coverwall spotify login` again to allow it"
         case .authorizationFailed(let reason): "Spotify refused the login (\(reason)) — run `coverwall spotify login` again"
-        case .loginTimedOut: "no reply from the browser within 2 minutes. If Spotify showed \"Invalid redirect URI\", add exactly http://127.0.0.1:\(LoopbackListener.defaultPort)/callback to your app in the developer dashboard, then run `coverwall spotify login` again"
-        case .portInUse(let port): "port \(port) on this Mac is busy (another `coverwall spotify login`?) — close what uses it (`lsof -i :\(port)`) and try again"
+        case .loginTimedOut: "no reply from the browser within 2 minutes. If Spotify showed \"Invalid redirect URI\", add exactly http://127.0.0.1:\(LoopbackListener.defaultPort)/callback to your app in the developer dashboard and quit whatever else uses port \(LoopbackListener.defaultPort) (`lsof -i :\(LoopbackListener.defaultPort)`), then run `coverwall spotify login` again"
         case .invalidClientID: "that doesn't look like a Client ID (32 characters, 0-9 and a-f) — copy it from your app's Settings in the Spotify developer dashboard"
         case .noClientID: "no Spotify Client ID yet — run `coverwall spotify setup` first"
         case .forbidden: "Spotify refused the request. Likely: (1) the app owner has no Premium (Development Mode needs it), (2) this account isn't on the app's User Management list, (3) the endpoint isn't available in Development Mode. Existing covers are kept"
