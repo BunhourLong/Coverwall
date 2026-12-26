@@ -61,6 +61,20 @@ private func coverwall(_ arguments: String..., data: URL) throws -> (status: Int
     #expect(profile.tileMaxPixels != 100)  // recomputed at hero size, cache re-encoded
 }
 
+@Test func intervalMustBeOneSecondToOneDay() throws {
+    let dirs = try scratch()
+    try writeImage(dirs.source.appendingPathComponent("a.png"), width: 300, height: 300, shade: 0.5)
+    #expect(try coverwall("add", "mac", dirs.source.path, "--interval", "1", data: dirs.data).status == 0)
+
+    for value in ["0.5", "inf", "nan", "1e9"] {
+        let set = try coverwall("set", "mac", "--interval", value, data: dirs.data)
+        #expect(set.status == 64 && set.err.contains("--interval must be 1 to 86400 seconds"), "\(value): \(set.status) \(set.err)")
+    }
+
+    #expect(try coverwall("set", "mac", "--interval", "86400", data: dirs.data).status == 0)
+    #expect(try Store(dataDir: dirs.data).load().profiles["mac"]?.intervalSeconds == 86400)
+}
+
 @Test func installWithoutABuiltSaverSaysHowToGetOne() throws {
     // The test binary has no ../share/coverwall, so this fails before touching ~/Library or the host.
     let install = try coverwall("install", data: try scratch().data)

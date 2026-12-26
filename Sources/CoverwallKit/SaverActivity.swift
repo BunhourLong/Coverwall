@@ -31,7 +31,8 @@ public struct SaverActivity: Equatable, Sendable {
 
     private var throttled: Bool { thermal == .serious || thermal == .critical || lowPower }
 
-    public func interval(base: TimeInterval) -> TimeInterval { throttled ? base * 2 : base }
+    // Floor of 1 s: `Timer` traps at ≤ 4e-8 s, and saved configs may hold any value > 0.
+    public func interval(base: TimeInterval) -> TimeInterval { max(1, base) * (throttled ? 2 : 1) }
 
     public func transition(preferred: Transition) -> Transition { throttled || reduceMotion ? .fade : preferred }
 
