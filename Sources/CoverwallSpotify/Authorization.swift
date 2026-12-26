@@ -41,10 +41,15 @@ public enum Authorization {
         return parts.url!
     }
 
+    /// A request target's query. Shared with the listener, so both read the same `state`.
+    static func query(of target: String) -> [String: String] {
+        Dictionary((URLComponents(string: target)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
     /// The `code` from the redirect's request target (`/callback?code=…&state=…`); the state is checked first.
     public static func code(fromCallback target: String, state: String) throws -> String {
-        let query = Dictionary((URLComponents(string: target)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
-                               uniquingKeysWith: { first, _ in first })
+        let query = query(of: target)
         guard query["state"] == state else { throw SpotifyError.stateMismatch }
         if let error = query["error"] { throw error == "access_denied" ? SpotifyError.accessDenied : SpotifyError.authorizationFailed(error) }
         guard let code = query["code"], !code.isEmpty else { throw SpotifyError.authorizationFailed("no code") }

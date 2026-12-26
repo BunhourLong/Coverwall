@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 /// `coverwall spotify setup|login|logout|status` without the printing (PLAN.md §4.7, 7.2).
 public struct SpotifyAccount: Sendable {
@@ -8,11 +9,13 @@ public struct SpotifyAccount: Sendable {
 
     let store: any SecretStore
     let http: any HTTPClient
+    /// Where `login` listens for the browser, unless it is busy.
+    public let port: UInt16
     let now: @Sendable () -> Date
 
     public init(store: any SecretStore = SecretStores.default, http: any HTTPClient = URLSession.spotify,
-                now: @escaping @Sendable () -> Date = Date.init) {
-        (self.store, self.http, self.now) = (store, http, now)
+                port: UInt16 = LoopbackListener.defaultPort, now: @escaping @Sendable () -> Date = Date.init) {
+        (self.store, self.http, self.port, self.now) = (store, http, port, now)
     }
 
     public func clientID() throws -> String? { try store.read(Self.clientIDKey) }
@@ -31,8 +34,16 @@ public struct SpotifyAccount: Sendable {
     /// Opens the consent page (via `open`), waits for the loopback callback, exchanges the code, stores the tokens.
     public func login(timeout: Duration = .seconds(120), open: (URL) -> Void) async throws -> Tokens {
         guard let clientID = try clientID() else { throw SpotifyError.noClientID }
-        let listener = try LoopbackListener(), pkce = PKCE()
-        let redirect = try await listener.redirect()
+        let pkce = PKCE()
+        var listener = try LoopbackListener(state: pkce.state, port: port)
+        let redirect: URL
+        do {
+            redirect = try await listener.redirect()
+        } catch NWError.posix(.EADDRINUSE) {
+            // Any other port will do: in a PKCE login Spotify accepts any port on a registered loopback path.
+            listener = try LoopbackListener(state: pkce.state, port: 0)
+            redirect = try await listener.redirect()
+        }
         open(Authorization.url(clientID: clientID, redirect: redirect, pkce: pkce, scopes: Self.scopes))
         let code = try Authorization.code(fromCallback: try await listener.callback(timeout: timeout), state: pkce.state)
         let tokens = try await TokenEndpoint.exchange(code: code, redirect: redirect, verifier: pkce.verifier, clientID: clientID,

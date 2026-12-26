@@ -81,3 +81,11 @@ func heatOrLowPowerDoublesIntervalAndFades(event: SaverActivity.Event) {
     #expect(activity.interval(base: 4) == 4)
     #expect(activity.transition(preferred: .flip) == .fade)
 }
+
+@Test func noSavedIntervalMakesTheTimerFasterThanOncePerSecond() {
+    var activity = runningActivity()
+    #expect(activity.interval(base: 1e-9) == 1)  // Timer traps at ≤ 4e-8 s
+    #expect(activity.interval(base: 4) == 4)
+    activity.handle(.lowPower(true))
+    #expect(activity.interval(base: 0.2) == 2)
+}

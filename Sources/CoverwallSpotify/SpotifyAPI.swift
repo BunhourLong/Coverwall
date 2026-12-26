@@ -34,16 +34,25 @@ public struct SpotifyAPI: Sendable {
                 token = try await tokens.accessToken(replacing: token)
                 refreshed = true
             case 401: throw SpotifyError.loginExpired
-            case 403: throw SpotifyError.forbidden
+            case 403: throw SpotifyError.forbidden(Self.reason(data, hiding: token))
             case 429:
-                if String(decoding: data, as: UTF8.self).contains("QUOTA_EXCEEDED") { throw SpotifyError.quotaExceeded }
                 let header = response.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) }, seconds = header ?? 1
+                if String(decoding: data, as: UTF8.self).contains("QUOTA_EXCEEDED") { throw SpotifyError.quotaExceeded(retryAfter: header) }
                 guard seconds <= Self.longestWait, waited < Self.retries else { throw SpotifyError.rateLimited(retryAfter: header) }
                 try await wait(.seconds(seconds))
                 waited += 1
             default: throw SpotifyError.http(response.statusCode)
             }
         }
+    }
+
+    /// Spotify's words from a 403 body. Untrusted and bound for a terminal and the sync log: one line, no control characters,
+    /// capped, and never our token, should a proxy echo the request.
+    private static func reason(_ body: Data, hiding token: String) -> String? {
+        struct Reply: Decodable { struct Failure: Decodable { var message: String? }; var error: Failure? }
+        let raw = (try? JSONDecoder().decode(Reply.self, from: body)).map { $0.error?.message ?? "" } ?? String(decoding: body, as: UTF8.self)
+        let line = raw.replacingOccurrences(of: token, with: "…").components(separatedBy: CharacterSet.controlCharacters.union(.whitespacesAndNewlines)).filter { !$0.isEmpty }.joined(separator: " ")
+        return line.isEmpty || line.hasPrefix("<") ? nil : String(line.unicodeScalars.prefix(200))
     }
 
     /// Every page from `first` on (`all: false`: just the first), decoded leniently.

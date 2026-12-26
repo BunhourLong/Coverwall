@@ -131,13 +131,14 @@ struct Remove: ParsableCommand {
 struct ProfileOptions: ParsableArguments {
     @Option(help: "Columns x rows, e.g. 7x5 (default for new profiles).") var grid: Grid?
     @Option(help: "Columns only; rows fit each screen.") var columns: Int?
-    @Option(help: "Seconds between swaps.") var interval: Double?
+    @Option(help: "Seconds between swaps (1 to 86400).") var interval: Double?
     @Option(help: "flip or fade.") var transition: Transition?
     @Option(help: "2x2 hero tiles placed where they fit (0 = none); caches tiles at hero size.") var heroes: Int?
     @Option(name: .customLong("tile-max"), help: "Cached tile size in pixels (default: sharp on your best display).") var tileMax: Int?
 
     func validate() throws {
         if grid != nil && columns != nil { throw ValidationError("use --grid or --columns, not both") }
+        if let interval, !(1...86400).contains(interval) { throw ValidationError("--interval must be 1 to 86400 seconds") }
     }
 
     var changesSomething: Bool { grid != nil || columns != nil || interval != nil || transition != nil || tileMax != nil || heroes != nil }

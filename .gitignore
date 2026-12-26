@@ -4,6 +4,7 @@ MEMORY.md
 .claude/
 PLAN.md
 SPIKE_NOTES.md
+plan/
 
 # --- Build output ---
 # Makefile output (Coverwall.saver, per-arch binaries)

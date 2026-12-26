@@ -61,6 +61,20 @@ private func coverwall(_ arguments: String..., data: URL) throws -> (status: Int
     #expect(profile.tileMaxPixels != 100)  // recomputed at hero size, cache re-encoded
 }
 
+@Test func intervalMustBeOneSecondToOneDay() throws {
+    let dirs = try scratch()
+    try writeImage(dirs.source.appendingPathComponent("a.png"), width: 300, height: 300, shade: 0.5)
+    #expect(try coverwall("add", "mac", dirs.source.path, "--interval", "1", data: dirs.data).status == 0)
+
+    for value in ["0.5", "inf", "nan", "1e9"] {
+        let set = try coverwall("set", "mac", "--interval", value, data: dirs.data)
+        #expect(set.status == 64 && set.err.contains("--interval must be 1 to 86400 seconds"), "\(value): \(set.status) \(set.err)")
+    }
+
+    #expect(try coverwall("set", "mac", "--interval", "86400", data: dirs.data).status == 0)
+    #expect(try Store(dataDir: dirs.data).load().profiles["mac"]?.intervalSeconds == 86400)
+}
+
 @Test func installWithoutABuiltSaverSaysHowToGetOne() throws {
     // The test binary has no ../share/coverwall, so this fails before touching ~/Library or the host.
     let install = try coverwall("install", data: try scratch().data)
@@ -78,7 +92,8 @@ private func coverwall(_ arguments: String..., data: URL) throws -> (status: Int
     #expect(setup.status == 0, "\(setup.err)")
     let warning = try #require(setup.out.range(of: "Premium")), dashboard = try #require(setup.out.range(of: "developer.spotify.com/dashboard"))
     #expect(warning.lowerBound < dashboard.lowerBound)  // the Premium warning comes before any dashboard step
-    #expect(setup.out.contains("http://127.0.0.1/callback"))
+    #expect(setup.out.contains("You can always use it; up to 5 other") && !setup.out.contains("Development Mode"), "\(setup.out)")
+    #expect(setup.out.contains("http://127.0.0.1:43017/callback"))
 
     let status = try coverwall("spotify", "status", "--json", data: data)
     #expect(status.status == 0 && status.out.contains("\"clientID\" : true") && status.out.contains("\"loggedIn\" : false"))

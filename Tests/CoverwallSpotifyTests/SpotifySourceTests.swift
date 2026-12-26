@@ -15,9 +15,9 @@ private final class Waits: @unchecked Sendable {
 }
 
 /// An API whose access token is valid; `routes` answers by URL (path + query) on api.spotify.com and i.scdn.co.
-private func makeAPI(_ waits: Waits = Waits(), routes: @escaping @Sendable (URL) -> (Int, String)) throws -> (SpotifyAPI, StubHTTP) {
+private func makeAPI(_ waits: Waits = Waits(), token: String = "A", routes: @escaping @Sendable (URL) -> (Int, String)) throws -> (SpotifyAPI, StubHTTP) {
     let store = MemoryStore()
-    try Tokens(accessToken: "A", refreshToken: "R", expiresAt: t0.addingTimeInterval(3600), scope: "").save(in: store)
+    try Tokens(accessToken: token, refreshToken: "R", expiresAt: t0.addingTimeInterval(3600), scope: "").save(in: store)
     let http = StubHTTP { routes($0.url!) }
     return (SpotifyAPI(tokens: TokenProvider(clientID: "id", store: store, http: http, now: { t0 }), http: http, wait: waits.wait), http)
 }
@@ -60,7 +60,7 @@ private func path(_ url: URL) -> String { url.path + (url.query.map { "?" + $0 }
     #expect(http.requests.count == 3)  // no second page of artists or albums
 }
 
-@Test func playlistSkipsLocalFilesAndEpisodesAndSaysWhenItIsntYours() async throws {
+@Test func someoneElsesPlaylistSkipsLocalFilesAndEpisodesAndA403KeepsSpotifysWords() async throws {
     let id = "37i9dQZF1DXcBWIGoYBM5M"
     let (api, _) = try makeAPI { url in
         guard path(url).hasPrefix("/v1/playlists/\(id)/items?limit=50") else { return (404, "") }
@@ -68,8 +68,42 @@ private func path(_ url: URL) -> String { url.path + (url.query.map { "?" + $0 }
     }
     #expect(try await SpotifySource(.playlist(id), api: api).items().map(\.source) == ["https://i.scdn.co/image/t"])
 
-    let (other, _) = try makeAPI { _ in (403, #"{"error":{"status":403,"message":"Forbidden"}}"#) }
-    await #expect(throws: SpotifyError.playlistNotYours) { try await SpotifySource(.playlist(id), api: other).items() }
+    // The User Management 403 is plain text in Spotify's docs.
+    let unregistered = "Check settings on https://developer.spotify.com/dashboard, the user may not be registered."
+    let (other, _) = try makeAPI { _ in (403, unregistered) }
+    await #expect(throws: SpotifyError.forbidden(unregistered)) { try await SpotifySource(.playlist(id), api: other).items() }
+}
+
+@Test func a403CarriesSpotifysReasonAsOneSafeLine() async throws {
+    for (body, reason) in [
+        (#"{"error":{"status":403,"message":"Insufficient client scope"}}"#, "Insufficient client scope"),
+        ("Check the dashboard.\n", "Check the dashboard."),
+        ("\n<!DOCTYPE html><html><body>Forbidden</body></html>", nil),
+        ("", nil),
+        (#"{"error":{"status":403}}"#, nil),
+        ("\u{1B}[31mred\r\nalert\u{1B}[0m\n", "[31mred alert [0m"),
+        ("a\u{202E}b", "a b"),  // a right-to-left override can't reorder the terminal line
+        (String(repeating: "\n", count: 300) + "late words", "late words"),
+        (String(repeating: "x", count: 500), String(repeating: "x", count: 200)),
+        ("a" + String(repeating: "\u{301}", count: 500), "a" + String(repeating: "\u{301}", count: 199)),  // one Character, still capped
+        ("denied: Bearer secret-token", "denied: Bearer …"),
+    ] as [(String, String?)] {
+        let (api, _) = try makeAPI(token: "secret-token") { _ in (403, body) }
+        await #expect(throws: SpotifyError.forbidden(reason), "\(body.debugDescription)") { try await api.get("me") }
+    }
+}
+
+@Test func refusalMessagesSayWhatHappenedAndWhenToRetry() {
+    let causes = ". Likely: (1) the app owner has no Premium, (2) this account isn't on the app's User Management list, (3) for a playlist: it's private and this account isn't invited. Existing covers are kept"
+    #expect(SpotifyError.forbidden("Nope").description == #"Spotify refused the request ("Nope")"# + causes)
+    #expect(SpotifyError.forbidden(nil).description == "Spotify refused the request" + causes)
+    #expect(SpotifyError.playlistNotFound.description == "Spotify has no playlist for apps at this link. Likely: (1) it's one of Spotify's own (editorial, a mix or a radio), which apps can't read — copy its songs into a playlist of your own and add that one, (2) it was deleted, or the link is wrong")
+    // The last two are nonsense a server could send: they must neither crash nor go negative.
+    for (seconds, when) in [(45, "in 45 seconds"), (3600, "in 1 hour"), (41_400, "in 11 hours, 30 minutes"), (nil, "later"),
+                            (Int.max, "in 24,855 days, 3 hours"), (Int.min, "in 0 seconds")] as [(Int?, String)] {
+        #expect(SpotifyError.quotaExceeded(retryAfter: seconds).description == "the app owner's Spotify API quota (shared by all their apps) is used up — try again \(when); existing covers are kept")
+        #expect(SpotifyError.rateLimited(retryAfter: seconds).description == "Spotify's rate limit is reached — try again \(when); existing covers are kept")
+    }
 }
 
 @Test func noCoversIsAFailureSoTheOldCacheStays() async throws {
@@ -92,7 +126,7 @@ private func path(_ url: URL) -> String { url.path + (url.query.map { "?" + $0 }
 
     let quotaWaits = Waits()
     let (quota, _) = try makeAPI(quotaWaits) { _ in (429, #"{"error":{"status":429,"message":"Too many requests","reason":"QUOTA_EXCEEDED"}}"#) }
-    await #expect(throws: SpotifyError.quotaExceeded) { try await SpotifySource(.savedAlbums, api: quota).items() }
+    await #expect(throws: SpotifyError.quotaExceeded(retryAfter: nil)) { try await SpotifySource(.savedAlbums, api: quota).items() }
     #expect(quotaWaits.all.isEmpty)
 }
 
@@ -114,6 +148,18 @@ private func path(_ url: URL) -> String { url.path + (url.query.map { "?" + $0 }
             await #expect(throws: SpotifyError.rateLimited(retryAfter: seconds)) { try await SpotifySource(.savedAlbums, api: api).items() }
             #expect(waits.all.isEmpty)
         }
+    }
+}
+
+@Test func aUsedUpQuotaCarriesRetryAfterAndIsNeverWaitedFor() async throws {
+    for header in [41_400, nil] as [Int?] {
+        let waits = Waits()
+        let store = MemoryStore()
+        try Tokens(accessToken: "A", refreshToken: "R", expiresAt: t0.addingTimeInterval(3600), scope: "").save(in: store)
+        let http = HeaderHTTP { _ in (429, header.map { ["Retry-After": "\($0)"] } ?? [:], #"{"error":{"status":429,"reason":"QUOTA_EXCEEDED"}}"#) }
+        let api = SpotifyAPI(tokens: TokenProvider(clientID: "id", store: store, http: http, now: { t0 }), http: http, wait: waits.wait)
+        await #expect(throws: SpotifyError.quotaExceeded(retryAfter: header)) { try await api.get("me") }
+        #expect(waits.all.isEmpty)
     }
 }
 
@@ -218,7 +264,7 @@ private func pngData() throws -> Data {
 
 @Test func artistSearchReportsSpotifyErrorsNotAMissingArtist() async throws {
     let (api, _) = try makeAPI { _ in (403, #"{"error":{"status":403,"message":"Forbidden"}}"#) }
-    await #expect(throws: SpotifyError.forbidden) { try await SpotifySources.resolve("spotify:artist", "Mac Miller", api: api) }
+    await #expect(throws: SpotifyError.forbidden("Forbidden")) { try await SpotifySources.resolve("spotify:artist", "Mac Miller", api: api) }
 }
 
 @Test func searchEncodesPlusAndStrayArgumentsAreRejected() async throws {
@@ -239,5 +285,5 @@ private func pngData() throws -> Data {
 @Test func deletedPlaylistSaysSo() async throws {
     let (api, _) = try makeAPI { _ in (404, #"{"error":{"status":404,"message":"Not found."}}"#) }
     await #expect(throws: SpotifyError.playlistNotFound) { try await SpotifySource(.playlist("37i9dQZF1DXcBWIGoYBM5M"), api: api).items() }
-    #expect(SpotifyError.playlistNotYours.description.contains("Premium"))
+    #expect(SpotifyError.playlistNotFound.description.contains("Spotify's own"))
 }

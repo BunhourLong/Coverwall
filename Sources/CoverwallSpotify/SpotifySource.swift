@@ -61,8 +61,6 @@ public struct SpotifySource: CoverSource {
             do {
                 albums = try await api.pages("playlists/\(id)/items?limit=50&additional_types=track", of: Entry.self)
                     .filter { $0.is_local != true && $0.item.type == "track" }.compactMap(\.item.album)
-            } catch SpotifyError.forbidden {
-                throw SpotifyError.playlistNotYours
             } catch SpotifyError.http(404) {
                 throw SpotifyError.playlistNotFound
             }
